@@ -33,7 +33,7 @@ function placeDino(x, y, h) {                              // x, y 是牠休息�
   Object.assign(dino, { h, s, w: D.w * s, rest: { x, y }, x, y, face: 1, mode: 'home', t: 0, queue: [], belly: 0, act: null });
   dino.nap = { x: W / 2 - (D.feet[0] - D.nap.feet + D.nap.w / 2) * s, y };                      // 吃完走到這裡，躺下來剛好在正中間
   for (const k of ['shut', 'open', 'lid']) dino.img[k] = dino.art[k].map((im) => [sprite(im, D.w, D.h, false), sprite(im, D.w, D.h, true)]);
-  dino.img.sleep = dino.art.sleep.map((im) => sprite(im, D.nap.w, D.nap.h, false));          // 身體、頭
+  dino.img.sleep = dino.art.sleep.map((im) => sprite(im, D.nap.w, D.nap.h, false));          // 身體、頭、抓肚子的三個身體
 }
 
 function lieDown() { Object.assign(dino, dino.nap, { mode: 'sleep', t: 0, face: 1, belly: 2, queue: [], act: null, pokes: 0 }); }
@@ -110,9 +110,8 @@ function drawDino(dt) {
     const land = Math.min(1, d.t / 280);
     if (!still && land < 1) g.scale(1, land < .5 ? .8 + .52 * land : 1.06 - .12 * (land - .5));      // 落地彈一下
     g.save(); g.scale(1, still ? 1 : (1.025 - .025 * Math.cos(d.t / 290)) * belly());                         // 只有肚子一起一伏，頭不動
-    g.drawImage(d.img.sleep[0], 0, -h, w, h); g.restore();
+    g.drawImage(d.img.sleep[scratch()], 0, -h, w, h); g.restore();
     g.drawImage(d.img.sleep[1], 0, -h, w, h); cheek(D.nap.blush[0] * d.s, D.nap.blush[1] * d.s - h);
-    if (d.act?.name === 'eye') squint(cell, D.nap.eye[0] * d.s, D.nap.eye[1] * d.s - h, q);
     if (d.act?.name === 'dream') dream((D.nap.mouth[0] + 18) * d.s, -h + (D.nap.mouth[1] - 46) * d.s);
     if (!d.act) for (let i = 0; i < 3; i++) {
       const k = still ? .2 + i * .3 : (d.t / 2700 + i / 3) % 1;

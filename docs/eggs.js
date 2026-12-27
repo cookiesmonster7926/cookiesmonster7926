@@ -1,6 +1,6 @@
-// 彩蛋。睡著時一直點牠：打嗝 → 夢到餅乾 → 睜一隻眼 → 起床再烤一塊；醒著摸牠會開心；
+// 彩蛋。睡著時一直點牠：打嗝 → 夢到餅乾 → 抓抓肚子 → 起床再烤一塊；醒著摸牠會開心；
 // 放著不理會偷吃一口；點名字或打 cookie 會下餅乾雨；再烤一塊有八分之一是金色的；半夜的第一句話不一樣。
-const ACTS = { burp: 1200, dream: 3200, eye: 2400, pat: 620 };
+const ACTS = { burp: 1200, dream: 3200, itch: 2400, pat: 620 };
 const HEART = [' ## ## ', '#######', '#######', ' ##### ', '  ###  ', '   #   '];
 const GOLD = ramp([112, 66, 0], [255, 218, 70]);
 const say = (s) => { $('say').textContent = `$ ${s}`; };
@@ -26,7 +26,7 @@ function poke(x, y) {                                      // 點到恐龍或名
         floats.push({ kind: 'text', text: 'burp!', x: mx + 26 * dino.s, y: my - 40 * dino.s, t: 0, ms: 1100 });
       }
     } else if (n === 2) { act('dream'); say('zzz... dreaming about the next cookie'); }
-    else if (n === 3) { act('eye'); say('one eye opens. "five more minutes"'); }
+    else if (n === 3) { act('itch'); say('*scratches belly* "five more minutes..."'); }
     else { bake(); say('"fine. one more cookie"'); }
     return true;
   }
@@ -84,14 +84,10 @@ function dream(ox, oy) {                                   // 夢到的餅乾；
   g.globalAlpha = 1;
 }
 
-function squint(cell, x, y, q) {                           // 睜一隻眼，看你在哪
-  const t = dino.act.t, open = Math.max(0, Math.min(1, t / 260, (dino.act.ms - t) / 220)), b = napBox();
-  const a = mouse ? Math.atan2(mouse.y - b.y - y - b.h, mouse.x - b.x - x) : Math.sin(t / 420) > 0 ? -2.4 : -.7, rows = Math.round(5 * open);
-  for (let j = -rows; j <= rows; j++) {
-    const w = [11, 11, 10, 9, 7, 4][Math.abs(j)];
-    g.fillStyle = '#f2fff7'; cell(x, y + j * q, w, 1.08);
-    if (Math.abs(j) < 4) { g.fillStyle = '#06180f'; cell(x + Math.cos(a) * q * 2, y + j * q + Math.sin(a) * q * 1.2, [5, 5, 4, 3][Math.abs(j)], 1.08); }
-  }
+function scratch() {                                       // 用哪一張身體：手抬起來，來回抓幾下，停一會，滑回去
+  if (dino.act?.name !== 'itch') return 0;
+  const t = dino.act.t;
+  return t < 160 || t > 2250 ? 2 : t < 1500 ? 3 + Math.floor((t - 160) / 150) % 2 : 3;
 }
 
 for (const e of ['pointerdown', 'pointermove', 'keydown']) addEventListener(e, () => { seenAt = performance.now(); });
