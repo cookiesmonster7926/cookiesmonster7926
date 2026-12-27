@@ -30,6 +30,7 @@ const L = 16, mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t))
 const C = DATA.color, rgb = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
 const ramp = (low, high) => Array.from({ length: L + 1 }, (_, i) => { const t = (i / L) ** 1.15; return [`rgb(${mix(low, high, t * .8)})`, `rgb(${mix(mix(low, high, .12), rgb(C.ink), t)})`]; });   // 每一階：[方塊, 字]
 const COOKIE = ramp([74, 35, 13], rgb(C.cookie)), TITLE = ramp(rgb(C.bg), rgb(C.name));                 // 餅乾最暗是巧克力色，名字最暗融進背景
+let crust = COOKIE;                                        // 這一塊餅乾的顏色
 
 let W, H, dpr, cw, ch, back, cookie, slots, cells, bites, mouse = null, shake = 0, raf = 0, last = 0, heat = 0, state;
 const load = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = src; });
@@ -100,7 +101,7 @@ function draw(now) {
   g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(back, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.font = `700 ${ch * .82}px ui-monospace,Menlo,Consolas,monospace`; g.textAlign = 'center';
   shake *= .86; heat = Math.max(0, heat - dt / 900);
-  const sx = shake * Math.sin(now / 18), put = (x, y, l, t, tone = COOKIE, s = 1) => {
+  const sx = shake * Math.sin(now / 18), put = (x, y, l, t, tone = crust, s = 1) => {
     const [box, ink] = tone[Math.max(0, Math.min(L, Math.round(l * L)))];
     g.fillStyle = box; g.fillRect(x, y, cw * s + .4, ch * s + .4);
     g.fillStyle = ink; g.fillText(t, x + cw / 2, y + ch * .8);
@@ -118,15 +119,15 @@ function draw(now) {
     if (b.s) {                                             // 要去拼名字的：先噴出去，再飛到位置
       const k = Math.min(1, Math.max(0, (b.a - b.w) / b.d)), e = k * k * (3 - 2 * k), f = Math.min(b.a, b.w + b.d) / 1000;
       const px = b.x + b.vx * f, py = b.y + b.vy * f + 260 * f * f;
-      put(px + (b.s.x - px) * e, py + (b.s.y - py) * e, b.l + .3 * (1 - e), b.t, e > .5 ? TITLE : COOKIE);      // 飛到一半換成名字的顏色
+      put(px + (b.s.x - px) * e, py + (b.s.y - py) * e, b.l + .3 * (1 - e), b.t, e > .5 ? TITLE : crust);      // 飛到一半換成名字的顏色
       if (k < 1) return true;
       b.s.full = 1; b.s.t = b.t; return false;
     }
     b.vy += dt * .9; b.x += b.vx * dt / 1000; b.y += b.vy * dt / 1000;
     if (b.y > H || b.a > 1600) return false;
-    g.globalAlpha = 1 - b.a / 1600; put(b.x, b.y, b.l, b.t, COOKIE, .8); g.globalAlpha = 1; return true;
+    g.globalAlpha = Math.min(1, 1 - b.a / 1600); put(b.x, b.y, b.l, b.t, crust, .8); g.globalAlpha = 1; return true;
   });
-  const busy = moveDino(dt); drawDino(dt);
+  let busy = moveDino(dt); drawDino(dt); busy = drawFloats(dt) || busy;
   if (state === 'last' && !bits.length) { state = 'done'; $('bite').textContent = 'Bake another'; $('say').textContent = `$ all gone in ${bites} bites. that's ${log.length} public commits`; }
   if (busy || bits.length || shake > .2 || heat || cells.some((c) => c.on > 0 && c.on < 1)) wake(); else last = 0;
 }
@@ -134,7 +135,7 @@ const wake = () => { raf ||= requestAnimationFrame(draw); };
 
 let ac, sound = true;
 function crunch() {
-  if (!sound) return;
+  if (!sound || dino.sneak) return;                        // 偷吃不出聲
   try {
     ac ??= new AudioContext(); ac.resume();
     for (let i = 0; i < 4; i++) {
@@ -181,18 +182,19 @@ function eat(x, y) {
   const m = log[Object.entries(tally).sort((p, q) => q[1] - p[1])[0][0]], link = document.createElement('a');
   link.href = `https://github.com/cookiesmonster7926/${m[1]}/commit/${m[0]}`;
   link.textContent = `${m[1]}: ${m[3]}`;
-  $('say').replaceChildren(`$ bite ${bites}, tastes like `, link);
-  shake = calm.matches ? 0 : 9; crunch(); check(); wake();
+  $('say').replaceChildren(dino.sneak ? '$ it thought you left. stole a bite of ' : `$ bite ${bites}, tastes like `, link);
+  shake = calm.matches ? 0 : 9; crunch(); dino.sneak = false; check(); wake();
 }
 
 function bake() {
   for (const s of slots) { s.full = 0; s.t = null; }
   for (const c of cells) c.on = calm.matches ? 1 : .02 + Math.random() * .1;
   heat = calm.matches ? 0 : 1; bites = 0; state = 'eat'; wakeUp();
-  $('bite').textContent = 'Feed'; $('say').textContent = '$ git log --oneline | bake   [ok] fresh from the oven'; wake();
+  crust = Math.random() < 1 / 8 ? GOLD : COOKIE; sneaked = false;
+  $('bite').textContent = 'Feed'; say(crust === GOLD ? 'git log --oneline | bake   [ok] a golden one. lucky day' : 'git log --oneline | bake   [ok] fresh from the oven'); wake();
 }
 
-cv.addEventListener('pointerdown', (e) => { if (state === 'done') bake(); else feed({ x: e.clientX, y: e.clientY }); });
+cv.addEventListener('pointerdown', (e) => { if (poke(e.clientX, e.clientY)) return; if (state === 'done') bake(); else feed({ x: e.clientX, y: e.clientY }); });
 cv.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; mouse = { x: e.clientX, y: e.clientY }; wake(); });
 cv.addEventListener('pointerleave', () => { mouse = null; wake(); });
 $('bite').onclick = () => {
@@ -200,7 +202,9 @@ $('bite').onclick = () => {
 };
 $('snd').onclick = () => { sound = !sound; $('snd').textContent = sound ? 'sound on' : 'sound off'; $('snd').setAttribute('aria-pressed', sound); };
 let again; addEventListener('resize', () => { clearTimeout(again); again = setTimeout(() => layout(true), 120); });
+const eggs = document.createElement('script'); eggs.src = 'eggs.js';                                  // 彩蛋要用到上面的東西，所以最後才載
+const ready = new Promise((ok) => { eggs.onload = ok; document.body.append(eggs); });
 const all = (list) => Promise.all(list.map(load));
-Promise.all([all([wide, tall]), all(DATA.dino.shut), all(DATA.dino.open), all(DATA.dino.lid), all(DATA.dino.sleep)]).then(([[w, t], shut, open, lid, sleep]) => { art = { wide: w, tall: t }; dino.art = { shut, open, lid, sleep }; layout(false); document.documentElement.dataset.ready = ''; });
+Promise.all([all([wide, tall]), all(DATA.dino.shut), all(DATA.dino.open), all(DATA.dino.lid), all(DATA.dino.sleep), ready]).then(([[w, t], shut, open, lid, sleep]) => { art = { wide: w, tall: t }; dino.art = { shut, open, lid, sleep }; layout(false); document.documentElement.dataset.ready = ''; });
 </script>
 </html>

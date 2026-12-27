@@ -30,13 +30,13 @@ function sprite(im, w, h, flip) {                          // 跟橫幅同一種
 
 function placeDino(x, y, h) {                              // x, y 是牠休息的位置
   const D = DATA.dino, s = h / D.h;
-  Object.assign(dino, { h, s, w: D.w * s, rest: { x, y }, x, y, face: 1, mode: 'home', t: 0, queue: [], belly: 0 });
+  Object.assign(dino, { h, s, w: D.w * s, rest: { x, y }, x, y, face: 1, mode: 'home', t: 0, queue: [], belly: 0, act: null });
   dino.nap = { x: W / 2 - (D.feet[0] - D.nap.feet + D.nap.w / 2) * s, y };                      // 吃完走到這裡，躺下來剛好在正中間
   for (const k of ['shut', 'open', 'lid']) dino.img[k] = dino.art[k].map((im) => [sprite(im, D.w, D.h, false), sprite(im, D.w, D.h, true)]);
   dino.img.sleep = dino.art.sleep.map((im) => sprite(im, D.nap.w, D.nap.h, false));          // 身體、頭
 }
 
-function lieDown() { Object.assign(dino, dino.nap, { mode: 'sleep', t: 0, face: 1, belly: 2, queue: [] }); }
+function lieDown() { Object.assign(dino, dino.nap, { mode: 'sleep', t: 0, face: 1, belly: 2, queue: [], act: null, pokes: 0 }); }
 
 function feed(at) {                                        // at 是點到的位置；null 是按鈕，輪到時再挑一口
   if (state !== 'eat' || dino.queue.length > 3) return;
@@ -64,7 +64,7 @@ function land(p) {
   if (calm.matches) { dino.x = dino.to.x; dino.y = dino.to.y; dino.last = p; }
 }
 
-function go(mode, ms, to) { Object.assign(dino, { mode, t: 0, ms, from: { x: dino.x, y: dino.y } }); if (to) dino.to = to; }
+function go(mode, ms, to) { Object.assign(dino, { mode, t: 0, ms, act: null, from: { x: dino.x, y: dino.y } }); if (to) dino.to = to; }
 
 function wakeUp() {                                        // 新的餅乾烤好了
   dino.queue = []; dino.belly = 0;
@@ -76,7 +76,8 @@ function moveDino(dt) {                                    // 回傳還要不要
   if (calm.matches) return false;
   d.t += dt;
   const k = Math.min(1, d.t / (d.ms || 1));
-  if (d.mode === 'sleep') return false;                    // 睡著時由下面的計時器慢慢畫，省電
+  if (d.act && (d.act.t += dt) > d.act.ms) d.act = null;
+  if (d.mode === 'sleep') return !!d.act;                   // 睡著時由下面的計時器慢慢畫，省電
   if (d.mode === 'leap' || d.mode === 'back') {
     d.x = d.from.x + (d.to.x - d.from.x) * ease(k);
     d.y = d.from.y + (d.to.y - d.from.y) * ease(k) - Math.sin(Math.PI * k) * d.h * (d.mode === 'leap' ? .22 : .3);
@@ -95,7 +96,7 @@ function moveDino(dt) {                                    // 回傳還要不要
   const p = aim();
   if (p) { land(p); go('leap', d.queue.length ? 170 : 260); return true; }
   if (d.mode === 'chew') { go('back', 420, state === 'eat' ? d.rest : d.nap); return true; }
-  return d.blink > 0;
+  return d.blink > 0 || !!d.act;
 }
 
 function drawDino(dt) {
@@ -108,10 +109,12 @@ function drawDino(dt) {
     g.save(); g.translate(foot[0] - D.nap.feet * d.s, d.y + d.h);
     const land = Math.min(1, d.t / 280);
     if (!still && land < 1) g.scale(1, land < .5 ? .8 + .52 * land : 1.06 - .12 * (land - .5));      // 落地彈一下
-    g.save(); g.scale(1, still ? 1 : 1.025 - .025 * Math.cos(d.t / 290));                          // 只有肚子一起一伏，頭不動
+    g.save(); g.scale(1, still ? 1 : (1.025 - .025 * Math.cos(d.t / 290)) * belly());                         // 只有肚子一起一伏，頭不動
     g.drawImage(d.img.sleep[0], 0, -h, w, h); g.restore();
     g.drawImage(d.img.sleep[1], 0, -h, w, h); cheek(D.nap.blush[0] * d.s, D.nap.blush[1] * d.s - h);
-    for (let i = 0; i < 3; i++) {
+    if (d.act?.name === 'eye') squint(cell, D.nap.eye[0] * d.s, D.nap.eye[1] * d.s - h, q);
+    if (d.act?.name === 'dream') dream((D.nap.mouth[0] + 18) * d.s, -h + (D.nap.mouth[1] - 46) * d.s);
+    if (!d.act) for (let i = 0; i < 3; i++) {
       const k = still ? .2 + i * .3 : (d.t / 2700 + i / 3) % 1;
       g.fillStyle = C.z; g.globalAlpha = Math.min(1, Math.min(1, k * 4) * (1 - k) * (still ? 1.4 : 1));
       g.font = `700 ${(26 + 22 * k) * d.s}px ui-monospace,Menlo,Consolas,monospace`;
@@ -121,10 +124,11 @@ function drawDino(dt) {
   }
   d.blink = Math.max(0, d.blink - dt);
   const look = d.mode === 'leap' && d.t > d.ms * .25 ? 'open'
-    : d.blink > 0 || d.mode === 'full' || d.mode === 'fall' || (d.mode === 'chew' && Math.floor(d.t / 110) % 2) ? 'lid' : 'shut';
+    : d.blink > 0 || d.act || d.mode === 'full' || d.mode === 'fall' || (d.mode === 'chew' && Math.floor(d.t / 110) % 2) ? 'lid' : 'shut';
   const fall = d.mode === 'fall' ? Math.min(1, d.t / d.ms) ** 2 : 0;
   const tilt = d.mode === 'full' ? Math.sin(d.t / 1000 * Math.PI * 3) * .1 : fall * D.nap.lean * Math.PI / 180;
-  g.save(); g.translate(foot[0], foot[1] - fall * D.nap.lift * d.s);                        // 轉的同時抬高，背才不會陷進地裡
+  const hop = d.act ? Math.abs(Math.sin(d.act.t / d.act.ms * Math.PI * 2)) * d.h * .07 : 0;     // 被摸了，開心跳兩下
+  g.save(); g.translate(foot[0], foot[1] - hop - fall * D.nap.lift * d.s);                       // 轉的同時抬高，背才不會陷進地裡
   g.rotate(tilt); g.translate(-foot[0], -foot[1]);
   const spot = ([x, y]) => [d.x + (flip ? D.w - x : x) * d.s, d.y + y * d.s];
   g.drawImage(d.img[look][d.belly][+flip], d.x, d.y, d.w, d.h);
