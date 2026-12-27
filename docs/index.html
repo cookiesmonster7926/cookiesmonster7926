@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Feed the monster - CookiesMonster</title>
+<script src="data.js"></script>
+<script>for (const k of ['bg', 'say', 'dim', 'name']) document.documentElement.style.setProperty('--' + k, DATA.color[k]);</script>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--dim);font:700 14px/1.5 ui-monospace,Menlo,Consolas,monospace;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:manipulation;cursor:crosshair}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px 18px;padding:12px 18px;background:color-mix(in srgb,var(--bg),#000 35%);min-height:58px}
+#say{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#say a{color:var(--say);text-underline-offset:3px}
+button,#home{font:inherit;color:var(--bg);background:var(--name);border:0;border-radius:6px;padding:7px 14px;cursor:pointer;white-space:nowrap;text-decoration:none}
+button:hover{background:var(--say)}
+#snd,#home{background:none;color:var(--dim);padding:7px 4px}
+#snd:hover,#home:hover{color:var(--say)}
+:focus-visible{outline:3px solid #7cc4ff;outline-offset:2px}
+@media(max-width:640px){#bar{flex-wrap:wrap;padding:10px 14px}#say{flex-basis:100%}#bite{margin-right:auto}}
+</style>
+<canvas id="c" role="img" aria-label="A small green dinosaur next to a cookie made of commit messages. Click the cookie and the dinosaur bites it there."></canvas>
+<div id="bar"><span id="say" aria-live="polite">$ click the cookie to feed the monster</span><button id="bite" type="button">Feed</button><button id="snd" type="button" aria-pressed="true">sound on</button><a id="home" href="https://github.com/cookiesmonster7926">GitHub</a></div>
+<script src="dino.js"></script>
+<script>
+const { log, wide, tall } = DATA, $ = (i) => document.getElementById(i);
+const cv = $('c'), g = cv.getContext('2d'), calm = matchMedia('(prefers-reduced-motion: reduce)');
+const CHIPS = [[-.45,-.4,.15],[.02,-.62,.12],[-.08,-.08,.17],[-.58,.22,.13],[-.18,.52,.16],[.32,.62,.11],[.3,-.32,.12],[.24,.2,.13],[.62,.02,.12],[.6,-.55,.09]];
+const L = 16, mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const C = DATA.color, rgb = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+const ramp = (low, high) => Array.from({ length: L + 1 }, (_, i) => { const t = (i / L) ** 1.15; return [`rgb(${mix(low, high, t * .8)})`, `rgb(${mix(mix(low, high, .12), rgb(C.ink), t)})`]; });   // 每一階：[方塊, 字]
+const COOKIE = ramp([74, 35, 13], rgb(C.cookie)), TITLE = ramp(rgb(C.bg), rgb(C.name));                 // 餅乾最暗是巧克力色，名字最暗融進背景
+
+let W, H, dpr, cw, ch, back, cookie, slots, cells, bites, mouse = null, shake = 0, raf = 0, last = 0, heat = 0, state;
+const load = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = src; });
+let art;
+
+function level(dx, dy) {                                  // 餅乾表面的亮度；0 是餅乾外面
+  const d = Math.hypot(dx, dy) + .007 * Math.sin(Math.atan2(dy, dx) * 17);
+  if (d >= 1) return 0;
+  let a = (.62 - .25 * (dx * .6 + dy * .8) + .05 * Math.sin(dx * 41) * Math.cos(dy * 36)) * Math.min(1, (1.03 - d) / .1) ** .5;
+  for (const [x, y, s] of CHIPS) {
+    const q = Math.hypot(dx - x, (dy - y) * 1.12) / s;
+    if (q < 1) a = .16 + .34 * Math.max(0, 1 - Math.hypot(dx - x + s * .35, dy - y + s * .4) / (s * .5));
+  }
+  return a;
+}
+
+function layout(keep) {
+  const done = keep && cells ? cells.filter((c) => c.on === 0).length / cells.length : 0;
+  dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight - $('bar').offsetHeight;
+  cv.width = W * dpr; cv.height = innerHeight * dpr;
+  const slim = W < 700, im = slim ? art.tall : art.wide;
+  let nw = Math.min(W * (slim ? .8 : .84), 1080), nh = nw * im.height / im.width;
+  if (nh > H * .34) { nh = H * .34; nw = nh * im.width / im.height; }
+  cw = Math.max(4, Math.min(8, nw / (slim ? 66 : 150))); ch = cw * 1.5;
+  const gap = H * .05, low = slim ? Math.min(W * .4, H * .2) : 0;                                  // 手機：恐龍站在名字下面
+  const r = slim ? Math.min(W * .42, (H - nh - low - gap * 4) / 2) : Math.min(W * .28, (H - nh - gap * 3) / 2);
+  cookie = { x: slim ? W / 2 : W / 2 - r * .55, y: gap + r, r };
+  if (slim) placeDino(W / 2 - low * .48, gap * 3 + r * 2 + nh, low); else placeDino(cookie.x + r * 1.08, gap + r * .98, r * 1.05);
+
+  const cols = Math.floor(nw / cw), rows = Math.floor(nh / ch), t = document.createElement('canvas');
+  t.width = cols; t.height = rows;
+  const tx = t.getContext('2d', { willReadFrequently: true });
+  tx.imageSmoothingQuality = 'high'; tx.drawImage(im, 0, 0, cols, rows);
+  const px = tx.getImageData(0, 0, cols, rows).data, ox = (W - cols * cw) / 2, oy = gap * 2 + r * 2;
+  slots = [];
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const v = px[(y * cols + x) * 4]; if (v > 90) slots.push({ x: ox + x * cw, y: oy + y * ch, l: Math.min(1, v / 255) * .95, full: 0 }); }
+
+  cells = [];
+  let n = 0;
+  const nx = Math.ceil(r / cw), ny = Math.ceil(r / ch);
+  for (let j = -ny; j <= ny; j++) {
+    const [h, repo, s] = log[(j + ny) % log.length], text = `${h} ${repo}${s ? ': ' + s : ''} ~ `;
+    const mark = (j + ny) % log.length;
+    for (let i = -nx; i <= nx; i++, n++) {
+      const l = level(i * cw / r, j * ch / r);
+      if (l) cells.push({ x: cookie.x + i * cw - cw / 2, y: cookie.y + j * ch - ch / 2, l, t: text[(i + nx + (j + ny) * 7) % text.length], mark, on: 1 });
+    }
+  }
+  const order = cells.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  slots.forEach((s, i) => { const c = cells[order[i % cells.length]]; (c.to ??= []).push(s); });      // 每個字母格子都有一塊餅乾會飛過去
+
+  back = document.createElement('canvas'); back.width = cv.width; back.height = cv.height;
+  const b = back.getContext('2d'); b.scale(dpr, dpr); b.fillStyle = C.bg; b.fillRect(0, 0, W, innerHeight); b.fillStyle = C.haze + '12'; b.fillRect(0, 0, W, innerHeight);
+  b.font = `700 ${ch * .82}px ui-monospace,Menlo,Consolas,monospace`; b.fillStyle = C.haze + '33';
+  for (let y = 0, k = 0; y < H; y += ch) { let s = ''; while (s.length < W / cw * 1.5 + 20) { const [h, repo, m] = log[(k += 7) % log.length]; s += `${h} ${repo}${m ? ': ' + m : ''} ~ `; } b.fillText(s, -((y * 13) % 60), y + ch * .8); }
+
+  bites = 0; state = 'eat';
+  if (done) { cells.sort((a, b) => b.x - a.x).slice(0, Math.round(cells.length * done)).forEach((c) => { c.on = 0; c.to?.forEach((s) => { s.full = 1; }); }); check(); fill(); if (state !== 'eat') lieDown(); }
+  bits = [];
+  wake();
+}
+let bits = [];
+
+function draw(now) {
+  raf = 0;
+  const dt = Math.min(40, now - (last || now)); last = now;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(back, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.font = `700 ${ch * .82}px ui-monospace,Menlo,Consolas,monospace`; g.textAlign = 'center';
+  shake *= .86; heat = Math.max(0, heat - dt / 900);
+  const sx = shake * Math.sin(now / 18), put = (x, y, l, t, tone = COOKIE, s = 1) => {
+    const [box, ink] = tone[Math.max(0, Math.min(L, Math.round(l * L)))];
+    g.fillStyle = box; g.fillRect(x, y, cw * s + .4, ch * s + .4);
+    g.fillStyle = ink; g.fillText(t, x + cw / 2, y + ch * .8);
+  };
+  for (const s of slots) put(s.x, s.y, s.full ? s.l : .22, s.t ?? '~', TITLE);
+  for (const c of cells) {
+    if (!c.on) continue;
+    let l = c.l + heat * .35;
+    if (mouse) { const d = Math.hypot(c.x - mouse.x, c.y - mouse.y) / (cookie.r * .34); if (d < 1) l += .3 * (1 - d); }   // 游標底下的字會亮
+    g.globalAlpha = c.on; put(c.x + sx, c.y, l, c.t); g.globalAlpha = 1;
+    if (c.on < 1) c.on = Math.min(1, c.on + dt / 500);
+  }
+  bits = bits.filter((b) => {
+    b.a += dt;
+    if (b.s) {                                             // 要去拼名字的：先噴出去，再飛到位置
+      const k = Math.min(1, Math.max(0, (b.a - b.w) / b.d)), e = k * k * (3 - 2 * k), f = Math.min(b.a, b.w + b.d) / 1000;
+      const px = b.x + b.vx * f, py = b.y + b.vy * f + 260 * f * f;
+      put(px + (b.s.x - px) * e, py + (b.s.y - py) * e, b.l + .3 * (1 - e), b.t, e > .5 ? TITLE : COOKIE);      // 飛到一半換成名字的顏色
+      if (k < 1) return true;
+      b.s.full = 1; b.s.t = b.t; return false;
+    }
+    b.vy += dt * .9; b.x += b.vx * dt / 1000; b.y += b.vy * dt / 1000;
+    if (b.y > H || b.a > 1600) return false;
+    g.globalAlpha = 1 - b.a / 1600; put(b.x, b.y, b.l, b.t, COOKIE, .8); g.globalAlpha = 1; return true;
+  });
+  const busy = moveDino(dt); drawDino(dt);
+  if (state === 'last' && !bits.length) { state = 'done'; $('bite').textContent = 'Bake another'; $('say').textContent = `$ all gone in ${bites} bites. that's ${log.length} public commits`; }
+  if (busy || bits.length || shake > .2 || heat || cells.some((c) => c.on > 0 && c.on < 1)) wake(); else last = 0;
+}
+const wake = () => { raf ||= requestAnimationFrame(draw); };
+
+let ac, sound = true;
+function crunch() {
+  if (!sound) return;
+  try {
+    ac ??= new AudioContext(); ac.resume();
+    for (let i = 0; i < 4; i++) {
+      const n = ac.sampleRate * .05, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+      for (let k = 0; k < n; k++) d[k] = (Math.random() * 2 - 1) * (1 - k / n) ** 3;
+      const s = ac.createBufferSource(), f = ac.createBiquadFilter(), v = ac.createGain();
+      s.buffer = b; f.type = 'bandpass'; f.frequency.value = 900 + Math.random() * 1800; v.gain.value = .35;
+      s.connect(f).connect(v).connect(ac.destination); s.start(ac.currentTime + i * .035 + Math.random() * .015);
+    }
+  } catch {}
+}
+
+function check() { if (cells.every((c) => !c.on)) state = 'last'; }
+
+const edible = (x, y) => cells.some((c) => c.on && Math.hypot(c.x + cw / 2 - x, c.y + ch / 2 - y) < cookie.r * .3);
+
+function nextBite() {
+  const left = cells.filter((c) => c.on);
+  if (!left.length) return;
+  const c = left.reduce((a, b) => (b.x - b.y * .4 > a.x - a.y * .4 ? b : a));                       // 從邊邊開始咬
+  return { x: c.x - cookie.r * .12, y: c.y + cookie.r * .08 };
+}
+
+function eat(x, y) {
+  if (state !== 'eat') return;
+  const r = cookie.r * .36, a0 = Math.random() * 6, hit = [];
+  for (const c of cells) {
+    if (!c.on) continue;
+    const dx = c.x + cw / 2 - x, dy = c.y + ch / 2 - y, a = Math.atan2(dy, dx);
+    if (Math.hypot(dx, dy) < r * (.86 + .16 * Math.abs(Math.sin(a * 3.5 + a0)))) hit.push(c);      // 邊緣有齒痕
+  }
+  if (!hit.length) return;
+  const rest = cells.filter((c) => c.on).length - hit.length;
+  if (rest < cells.length * .05) for (const c of cells) if (c.on && !hit.includes(c)) hit.push(c);   // 剩一點點就一起吃掉
+  bites++;
+  const tally = {};
+  for (const c of hit) {
+    c.on = 0; tally[c.mark] = (tally[c.mark] ?? 0) + 1;
+    const dx = c.x - x, dy = c.y - y, k = 1 + Math.random() * 1.6;
+    const b = { x: c.x, y: c.y, l: c.l + .15, t: c.t, a: 0, vx: dx * k + (Math.random() - .5) * 90, vy: dy * k - 120 * Math.random() };
+    if (c.to) for (const s of c.to) { if (calm.matches) { s.full = 1; s.t = c.t; } else bits.push({ ...b, s, w: 90 + Math.random() * 240, d: 480 + Math.random() * 420 }); }
+    else if (!calm.matches && Math.random() < .5) bits.push(b);
+  }
+  const m = log[Object.entries(tally).sort((p, q) => q[1] - p[1])[0][0]], link = document.createElement('a');
+  link.href = `https://github.com/cookiesmonster7926/${m[1]}/commit/${m[0]}`;
+  link.textContent = `${m[1]}: ${m[3]}`;
+  $('say').replaceChildren(`$ bite ${bites}, tastes like `, link);
+  shake = calm.matches ? 0 : 9; crunch(); check(); wake();
+}
+
+function bake() {
+  for (const s of slots) { s.full = 0; s.t = null; }
+  for (const c of cells) c.on = calm.matches ? 1 : .02 + Math.random() * .1;
+  heat = calm.matches ? 0 : 1; bites = 0; state = 'eat'; wakeUp();
+  $('bite').textContent = 'Feed'; $('say').textContent = '$ git log --oneline | bake   [ok] fresh from the oven'; wake();
+}
+
+cv.addEventListener('pointerdown', (e) => { if (state === 'done') bake(); else feed({ x: e.clientX, y: e.clientY }); });
+cv.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; mouse = { x: e.clientX, y: e.clientY }; wake(); });
+cv.addEventListener('pointerleave', () => { mouse = null; wake(); });
+$('bite').onclick = () => {
+  if (state === 'done') bake(); else feed(null);
+};
+$('snd').onclick = () => { sound = !sound; $('snd').textContent = sound ? 'sound on' : 'sound off'; $('snd').setAttribute('aria-pressed', sound); };
+let again; addEventListener('resize', () => { clearTimeout(again); again = setTimeout(() => layout(true), 120); });
+const all = (list) => Promise.all(list.map(load));
+Promise.all([all([wide, tall]), all(DATA.dino.shut), all(DATA.dino.open), all(DATA.dino.lid), all(DATA.dino.sleep)]).then(([[w, t], shut, open, lid, sleep]) => { art = { wide: w, tall: t }; dino.art = { shut, open, lid, sleep }; layout(false); document.documentElement.dataset.ready = ''; });
+</script>
+</html>

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.svg" width="100%" />
+<a href="https://cookiesmonster7926.github.io/cookiesmonster7926/"><img src="assets/banner.svg" width="100%" alt="CookiesMonster: a small dinosaur eating a cookie made of commit messages. Click to feed it." /></a>
 
 # Hi, I'm CookiesMonster 👋
 
